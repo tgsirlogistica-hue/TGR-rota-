@@ -617,36 +617,59 @@ function detalhesAtendimento(a){
     '<b>Motivo:</b> '+esc(a.motivo||'Não informado');
 }
 
+// PIX: consulta a versão publicada quando online; mantém a última cópia válida para uso offline.
+function tgrNormalizarColunaPix(valor){
+  return String(valor??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,' ').trim().toUpperCase();
+}
+function tgrCodigoPix(valor){
+  return normalizarCodigoCliente(valor).replace(/\s+/g,'').replace(/^(\d+)\.0+$/,'$1');
+}
 async function carregarPix(){
   try{
-    let texto=(await obterTextoPersistente('pix.csv','pix_csv')).replace(/^\uFEFF/,'');
-    const linhas=parseCSV(texto);
-    if(linhas.length<2) return;
-    const cab=linhas[0].map(x=>String(x).replace(/^\uFEFF/,'').trim().toUpperCase());
-    const idx=nome=>cab.indexOf(nome);
+    let texto='';
+    if(navigator.onLine){
+      try{
+        const resposta=await fetch('./pix.csv?atualizacao='+Date.now(),{cache:'no-store'});
+        if(!resposta.ok)throw new Error('PIX HTTP '+resposta.status);
+        texto=await resposta.text();
+        if(!texto.trim())throw new Error('Arquivo PIX vazio');
+      }catch(erro){
+        console.warn('PIX online indisponível; usando cópia offline:',erro);
+      }
+    }
+    if(!texto)texto=await obterTextoPersistente('pix.csv','pix_csv');
+    const linhas=parseCSV(texto.replace(/^\uFEFF/,''));
+    if(linhas.length<2)throw new Error('Arquivo PIX sem cobranças');
+    const cab=linhas[0].map(tgrNormalizarColunaPix);
+    const idx=(...nomes)=>cab.findIndex(c=>nomes.some(n=>c===n));
     const pos={
-      cliente:idx('CODIGO CLIENTE'),
-      nf:idx('NF'),
-      valor:idx('VALOR PIX'),
-      payload:idx('PIX COPIA E COLA'),
-      enderecoPix:3
+      cliente:idx('CODIGO CLIENTE','CODIGO DO CLIENTE','COD CLIENTE','CLIENTE CODIGO'),
+      nf:idx('NF','NOTA FISCAL','NUMERO NF','NUMERO DA NF'),
+      valor:idx('VALOR PIX','VALOR DO PIX','VALOR'),
+      payload:idx('PIX COPIA E COLA','PIX COPIA COLA','CODIGO PIX','PIX QR CODE','PIX'),
+      enderecoPix:idx('ENDERECO PIX','LINK PIX','URL PIX')
     };
-    if(Object.values(pos).some(v=>v<0)) return;
-    dadosPix.clear();
+    if(pos.cliente<0||pos.payload<0)throw new Error('Colunas de código do cliente ou PIX não encontradas: '+cab.join(', '));
+    const novo=new Map();
     linhas.slice(1).forEach(cols=>{
-      const cliente=normalizarCodigoCliente(cols[pos.cliente]);
+      const cliente=tgrCodigoPix(cols[pos.cliente]);
       const payload=String(cols[pos.payload]??'').trim();
-      if(!cliente || !payload) return;
-      if(!dadosPix.has(cliente)) dadosPix.set(cliente,[]);
-      dadosPix.get(cliente).push({
-        nf:String(cols[pos.nf]??'').trim(),
-        valor:String(cols[pos.valor]??'').trim(),
+      if(!cliente||!payload)return;
+      if(!novo.has(cliente))novo.set(cliente,[]);
+      const info={
+        nf:pos.nf>=0?String(cols[pos.nf]??'').trim():'',
+        valor:pos.valor>=0?String(cols[pos.valor]??'').trim():'',
         payload,
-        enderecoPix:String(cols[pos.enderecoPix]??'').trim()
-      });
+        enderecoPix:pos.enderecoPix>=0?String(cols[pos.enderecoPix]??'').trim():''
+      };
+      if(!novo.get(cliente).some(x=>x.nf===info.nf&&x.payload===info.payload))novo.get(cliente).push(info);
     });
+    if(!novo.size)throw new Error('Nenhuma cobrança PIX válida encontrada');
+    dadosPix=novo;
+    // Só substitui a cópia offline após validar o arquivo recebido.
+    if(navigator.onLine&&texto)await salvarDadoLocal('pix_csv',texto).catch(console.warn);
   }catch(erro){
-    console.warn('pix.csv não carregado:',erro);
+    console.warn('PIX não carregado; dados anteriores preservados:',erro);
   }
 }
 
@@ -1251,7 +1274,7 @@ function tgrAbrirAtendimento(p){
  document.getElementById('tgrModalTitulo').textContent='Pedido '+p.pedido;
  document.getElementById('tgrModalDescricao').textContent='Cliente: '+nomeFantasiaCliente(p.cliente)+' — escolha o resultado do atendimento.';
  const btnPix=document.getElementById('tgrPixAtendimentoBtn');
- btnPix.disabled=!dadosPix.has(normalizarCodigoCliente(p.cliente));
+ btnPix.disabled=!dadosPix.has(tgrCodigoPix(p.cliente));
  btnPix.title=btnPix.disabled?'PIX não disponível para este cliente':'Consultar PIX do cliente';
  document.getElementById('tgrModalOpcoes').style.display='block';
  document.getElementById('tgrMotivoArea').style.display='none';
@@ -1340,7 +1363,7 @@ select.addEventListener('change',()=>{tgrCompartilhado.clear();tgrAssinatura='';
 function abrirPagamento(p){
   const tela=document.getElementById('pixTela');
   const conteudo=document.getElementById('pixConteudo');
-  const infos=dadosPix.get(normalizarCodigoCliente(p.cliente)) || [];
+  const infos=dadosPix.get(tgrCodigoPix(p.cliente)) || [];
   if(!tela || !conteudo) return;
 
   if(!infos.length){
@@ -1351,7 +1374,8 @@ function abrirPagamento(p){
       (infos.length>1?' • '+infos.length+' cobranças PIX':'')+
       '</div>'+
       infos.map((info,i)=>{
-        const valor=Number(String(info.valor||'0').replace(',','.'))||0;
+        const bruto=String(info.valor||'0').replace(/[^0-9,.-]/g,'');
+        const valor=Number(bruto.includes(',')?bruto.replace(/\./g,'').replace(',','.'):bruto)||0;
         return '<div class="pixCobranca" style="padding:'+(i?'18px 0 0':'0')+';margin-top:'+(i?'18px':'0')+';border-top:'+(i?'1px solid #ddd':'0')+'">'+
           '<div style="font-size:14px;font-weight:bold;margin-bottom:5px">NF '+esc(info.nf||'Não informada')+'</div>'+
           '<div class="pixValorLabel">Valor do PIX</div>'+
@@ -1374,7 +1398,7 @@ function abrirPagamento(p){
     conteudo.querySelectorAll('.pixCopiarMulti').forEach(btn=>{
       btn.onclick=async function(){
         const info=infos[Number(this.dataset.pixI)];
-        const codigoParaCopiar=info.enderecoPix || info.payload;
+        const codigoParaCopiar=info.payload;
         const ok=await copiarCodigoPix(codigoParaCopiar);
         if(ok){
           const textoOriginal=this.textContent;
@@ -1500,7 +1524,7 @@ function tgrIconeRaioPedido(p){
 }
 
 function tgrIconePagamentoPedido(p){
-  const temPix=dadosPix.has(normalizarCodigoCliente(p.cliente));
+  const temPix=dadosPix.has(tgrCodigoPix(p.cliente));
   // Na base atual, o CSV identifica apenas cobranças PIX.
   // Sem PIX cadastrado, o ícone de boleto é uma indicação visual presumida.
   const pix='<img src="data:image/png;base64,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" alt="">';
