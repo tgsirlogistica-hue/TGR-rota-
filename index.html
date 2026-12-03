@@ -587,12 +587,80 @@ function horaPreferencial(valor){
   if(/^\d+(?:[.,]\d+)?$/.test(texto))return horaPreferencial(Number(texto.replace(',','.')));
   return texto;
 }
-async function carregarAtendimentos(){
+// Fonte única do informativo de prioridade: Google Sheets (aba gid=0).
+const TGR_INFORMATIVO_ID='1fVbmucDY7iffUknLfBMPkUlOUg2Dm8luchrOnJAru7Q';
+const TGR_INFORMATIVO_GID='0';
+const TGR_INFORMATIVO_CACHE='tgr_informativo_google_v1';
+
+// A API Visualization permite consultar uma planilha pública sem Apps Script.
+// Usa callback JSONP para evitar bloqueios de CORS em páginas do GitHub.
+function tgrBuscarInformativoGoogle(){
+  return new Promise((resolve,reject)=>{
+    const nome='tgrInformativoCb_'+Date.now()+'_'+Math.floor(Math.random()*100000);
+    const script=document.createElement('script');
+    let finalizado=false;
+    const limpar=()=>{
+      if(finalizado)return false;
+      finalizado=true;
+      clearTimeout(timer);
+      delete window[nome];
+      script.remove();
+      return true;
+    };
+    const timer=setTimeout(()=>{
+      if(limpar())reject(new Error('Tempo limite ao consultar Google Sheets'));
+    },15000);
+    window[nome]=(res)=>{
+      if(!limpar())return;
+      if(!res || res.status!=='ok' || !res.table){
+        reject(new Error('Google Sheets não retornou a tabela. Confira o compartilhamento.'));
+        return;
+      }
+      const tabela=res.table;
+      const cab=(tabela.cols||[]).map(c=>String(c.label||c.id||'').trim());
+      const linhas=(tabela.rows||[]).map(r=>(r.c||[]).map(c=>{
+        if(!c)return '';
+        // Preferir texto exibido para preservar códigos de cliente e horas.
+        return c.f!=null?c.f:(c.v!=null?c.v:'');
+      }));
+      resolve([cab,...linhas]);
+    };
+    script.onerror=()=>{
+      if(limpar())reject(new Error('Não foi possível acessar a planilha Google'));
+    };
+    const url='https://docs.google.com/spreadsheets/d/'+TGR_INFORMATIVO_ID+
+      '/gviz/tq?gid='+TGR_INFORMATIVO_GID+
+      '&headers=1&tqx='+encodeURIComponent('out:json;responseHandler:'+nome)+
+      '&t='+Date.now();
+    script.src=url;
+    document.head.appendChild(script);
+  });
+}
+async function carregarAtendimentos({atualizar=true}={}){
+  let linhas=null;
+  if(atualizar && navigator.onLine!==false){
+    try{
+      linhas=await tgrBuscarInformativoGoogle();
+      // Só substitui o cache após validar os cabeçalhos.
+      const cab=(linhas[0]||[]).map(normalizarCabecalho);
+      if(!['codigo do cliente','inicio do atendimento','fim do atendimento','justificativa'].every(c=>cab.includes(c)))
+        throw new Error('Colunas de atendimento ausentes na planilha Google');
+      await salvarDadoLocal(TGR_INFORMATIVO_CACHE,JSON.stringify(linhas));
+    }catch(erro){
+      console.warn('Atualização do informativo Google indisponível; tentando cópia offline:',erro);
+    }
+  }
+  if(!linhas){
+    try{
+      const salvo=await lerDadoLocal(TGR_INFORMATIVO_CACHE);
+      if(salvo)linhas=JSON.parse(salvo);
+    }catch(erro){console.warn('Cópia offline do informativo indisponível:',erro);}
+  }
+  if(!Array.isArray(linhas) || !linhas.length){
+    console.warn('Prioridades não carregadas: planilha Google inacessível e sem cópia offline.');
+    return false;
+  }
   try{
-    const buffer=await obterBinarioPersistente('INFORMATIVO DE ATENDIMENTO.xlsx','informativo_atendimento_xlsx');
-    const wb=XLSX.read(buffer,{type:'array'});
-    const ws=wb.Sheets[wb.SheetNames[0]];
-    const linhas=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
     const cab=(linhas[0]||[]).map(normalizarCabecalho);
     const col=nome=>cab.indexOf(nome);
     const pos={codigo:col('codigo do cliente'),inicio:col('inicio do atendimento'),fim:col('fim do atendimento'),motivo:col('justificativa'),data:col('data do cadastro')};
@@ -601,13 +669,17 @@ async function carregarAtendimentos(){
     linhas.slice(1).forEach((linha,i)=>{
       const codigo=normalizarCodigoCliente(linha[pos.codigo]);
       if(!codigo)return;
-      const data=pos.data>=0 ? (Number(linha[pos.data])||Date.parse(String(linha[pos.data]))||0):i;
+      const data=pos.data>=0?(Number(linha[pos.data])||Date.parse(String(linha[pos.data]))||0):i;
       const atual=novo.get(codigo);
       if(atual && atual.data>data)return;
       novo.set(codigo,{inicio:horaPreferencial(linha[pos.inicio]),fim:horaPreferencial(linha[pos.fim]),motivo:String(linha[pos.motivo]??'').trim(),data});
     });
     dadosAtendimento=novo;
-  }catch(erro){console.warn('Informativo de atendimento indisponível:',erro);}
+    return true;
+  }catch(erro){
+    console.warn('Não foi possível interpretar as prioridades:',erro);
+    return false;
+  }
 }
 function atendimentoCliente(codigo){return dadosAtendimento.get(normalizarCodigoCliente(codigo));}
 function detalhesAtendimento(a){
@@ -1778,16 +1850,16 @@ document.addEventListener('DOMContentLoaded',function(){
       await guardar(cache,'./pix.csv','PIX',27);
       await guardar(cache,'./Base de Clientes.xlsx','base de clientes',38);
       if(texto)texto.textContent='Salvando dados operacionais no aparelho...';
-      const [pixLocal,baseLocal,atendimentoLocal]=await Promise.all([
+      const [pixLocal,baseLocal,atendimentoAtualizado]=await Promise.all([
         fetch('./pix.csv?persist='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('PIX HTTP '+r.status);return r.text();}),
         fetch('./Base de Clientes.xlsx?persist='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('base clientes HTTP '+r.status);return r.arrayBuffer();}),
-        fetch('./INFORMATIVO DE ATENDIMENTO.xlsx?persist='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('informativo HTTP '+r.status);return r.arrayBuffer();}).catch(e=>{console.warn('Informativo não atualizado:',e);return null;})
+        carregarAtendimentos({atualizar:true})
       ]);
       await Promise.all([
         salvarDadoLocal('pix_csv',pixLocal),
-        salvarDadoLocal('base_clientes_xlsx',baseLocal),
-        atendimentoLocal ? salvarDadoLocal('informativo_atendimento_xlsx',atendimentoLocal) : Promise.resolve()
+        salvarDadoLocal('base_clientes_xlsx',baseLocal)
       ]);
+      if(!atendimentoAtualizado)console.warn('Informativo Google indisponível; dados offline anteriores preservados.');
       let n=0; for(const u of EXTERNOS){n++;await guardar(cache,u,'componentes do aplicativo',38+n*3);}
       await guardarMapa(cache);
       if(texto)texto.textContent='Atualizando planejamento da data selecionada...';
