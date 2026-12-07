@@ -448,9 +448,6 @@ if ('serviceWorker' in navigator) {
 let dados=[];
 let dadosPix=new Map(); let notasFiscaisTGR=new Map();
 let dadosClientes=new Map();
-let contatosClientesTGR=new Map();
-let contatosVendedoresTGR=new Map();
-let setoresClientesTGR=new Map();
 let cidadesPorCliente=new Map();
 let dadosAtendimento=new Map();
 
@@ -556,34 +553,12 @@ async function carregarBaseClientes(){
     dadosClientes.clear();
     nomesClientesTGR.clear();
     cidadesPorCliente.clear();
-    contatosClientesTGR.clear();
-    contatosVendedoresTGR.clear();
-    setoresClientesTGR.clear();
-    const abaVendas=wb.SheetNames.find(n=>normalizarCabecalho(n).includes('informacoes de vendas'));
-    if(abaVendas){
-      const linhasVendas=XLSX.utils.sheet_to_json(wb.Sheets[abaVendas],{header:1,defval:''});
-      const cv=(linhasVendas[0]||[]).map(normalizarCabecalho);
-      const setor=cv.indexOf('setor'),nomeV=cv.indexOf('nome'),telV=cv.indexOf('telefone');
-      if(setor>=0 && telV>=0){
-        linhasVendas.slice(1).forEach(r=>{
-          const chave=String(r[setor]??'').trim().replace(/\.0$/,'');
-          if(chave)contatosVendedoresTGR.set(chave,{nome:nomeV>=0?String(r[nomeV]??'').trim():'',telefone:String(r[telV]??'').trim()});
-        });
-      }
-    }
-    const posTelefoneCliente=10; // Coluna K da Planilha1
-    const posSetorVendedor=cab.indexOf('vd'); // Coluna G
     const posNome=cab.findIndex(c=>['nome','nome cliente','nome do cliente','razao social','razao'].includes(c));
     linhas.slice(1).forEach(cols=>{
       const codigo=normalizarCodigoCliente(cols[posCod]);
       const fantasia=String(cols[posFantasia]??'').trim();
       const nome=posNome>=0?String(cols[posNome]??'').trim():'';
       if(codigo && nome && !nomesClientesTGR.has(codigo))nomesClientesTGR.set(codigo,nome);
-      if(codigo){
-        const telefone=String(cols[posTelefoneCliente]??'').trim();
-        if(telefone && !contatosClientesTGR.has(codigo))contatosClientesTGR.set(codigo,telefone);
-        if(posSetorVendedor>=0)setoresClientesTGR.set(codigo,String(cols[posSetorVendedor]??'').trim().replace(/\.0$/,''));
-      }
       const cidade=String(cols[posCidade]??'').trim();
       if(codigo && cidade && !cidadesPorCliente.has(codigo))cidadesPorCliente.set(codigo,cidade);
       if(codigo && fantasia && !dadosClientes.has(codigo)){
@@ -598,28 +573,6 @@ async function carregarBaseClientes(){
 const nomesClientesTGR=new Map();
 function nomeClienteCadastroTGR(codigo){
   return nomesClientesTGR.get(normalizarCodigoCliente(codigo)) || '';
-}
-function numeroContatoTGR(valor){
-  let digitos=String(valor??'').replace(/\D/g,'');
-  if(digitos.startsWith('55') && (digitos.length===12 || digitos.length===13))digitos=digitos.slice(2);
-  // Apenas DDD + número nacional válido (10 ou 11 dígitos).
-  if(!/^[1-9][0-9][2-9][0-9]{7,8}$/.test(digitos))return '';
-  return digitos;
-}
-function linhaContatoPopupTGR(titulo,telefone,nome){
-  const original=String(telefone??'').trim();
-  const numero=numeroContatoTGR(original);
-  const detalhe=nome?' <span style="color:#666">('+esc(nome)+')</span>':'';
-  const icone='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 3.09 5.18 2 2 0 0 1 5.08 3h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.69 2.79a2 2 0 0 1-.45 2.11L9.09 10.9a16 16 0 0 0 4.01 4.01l1.27-1.23a2 2 0 0 1 2.11-.45c.89.33 1.83.56 2.79.69A2 2 0 0 1 22 16.92Z"/></svg>';
-  const botoes=numero?'<a href="tel:+55'+numero+'" title="Ligar" aria-label="Ligar para '+esc(titulo)+'" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:32px;border-radius:7px;background:#e8f4ea;color:#148a2a;text-decoration:none">'+icone+'</a>'+ 
-    '<a href="https://wa.me/55'+numero+'" target="_blank" rel="noopener noreferrer" title="Abrir WhatsApp" aria-label="WhatsApp de '+esc(titulo)+'" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:32px;border-radius:7px;background:#e4f5eb;color:#128c4d;text-decoration:none;font-size:19px;font-weight:bold">WA</a>':'';
-  return '<div style="margin-top:8px"><b>'+esc(titulo)+':</b>'+detalhe+'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:3px"><span style="overflow-wrap:anywhere">'+esc(original||'Não informado')+'</span><span style="display:flex;gap:5px;flex-shrink:0">'+botoes+'</span></div></div>';
-}
-function contatosPopupTGR(codigo){
-  const chave=normalizarCodigoCliente(codigo);
-  const vendedor=contatosVendedoresTGR.get(setoresClientesTGR.get(chave))||{};
-  return linhaContatoPopupTGR('Contato do cliente',contatosClientesTGR.get(chave),'')+
-    linhaContatoPopupTGR('Contato do vendedor',vendedor.telefone,vendedor.nome||'');
 }
 function nfClientePopupTGR(codigo){
   const notas=notasFiscaisTGR.get(tgrCodigoPix(codigo)) || [];
@@ -1757,12 +1710,14 @@ function renderMapa(placa){
       lonVisual=p.lon + Math.sin(angulo)*raio;
     }
 
-    const popup=()=>'<div class="popup">'+
+    const popup='<div class="popup">'+
       '<b>Cliente:</b> '+esc(nomeFantasiaCliente(p.cliente))+'<br>'+
       '<b>Razão social:</b> '+esc(nomeClienteCadastroTGR(p.cliente)||'Não informada')+'<br>'+
       '<b>NF:</b> '+esc(nfClientePopupTGR(p.cliente))+'<br>'+
       '<b>Código do cliente:</b> '+esc(p.cliente)+'<br>'+
-      contatosPopupTGR(p.cliente)+
+      '<b>Ordem de entrega:</b> '+esc(numeroParada(p,i))+'<br>'+
+      '<b>Pedido:</b> '+esc(p.pedido)+'<br>'+
+      '<b>Peso:</b> '+esc(p.peso)+' kg<br>'+
       (prioridade?'<div class="prioridadeDetalhes">'+detalhesAtendimento(prioridade)+'</div>':'')+
       '<a class="gps" target="_blank" rel="noopener" href="'+esc(gps)+'">ABRIR NO GPS</a></div>';
 
