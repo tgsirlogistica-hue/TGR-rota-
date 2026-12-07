@@ -446,7 +446,7 @@ if ('serviceWorker' in navigator) {
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 let dados=[];
-let dadosPix=new Map();
+let dadosPix=new Map(); let notasFiscaisTGR=new Map();
 let dadosClientes=new Map();
 let cidadesPorCliente=new Map();
 let dadosAtendimento=new Map();
@@ -574,6 +574,11 @@ const nomesClientesTGR=new Map();
 function nomeClienteCadastroTGR(codigo){
   return nomesClientesTGR.get(normalizarCodigoCliente(codigo)) || '';
 }
+function nfClientePopupTGR(codigo){
+  const notas=notasFiscaisTGR.get(tgrCodigoPix(codigo)) || [];
+  return notas.length?notas.join(', '):'Não localizada';
+}
+
 function nomeFantasiaCliente(codigo){
   return dadosClientes.get(normalizarCodigoCliente(codigo)) || 'Não informado';
 }
@@ -721,7 +726,22 @@ async function carregarPix(){
       payload:idx('PIX COPIA E COLA','PIX COPIA COLA','CODIGO PIX','PIX QR CODE','PIX'),
       enderecoPix:idx('ENDERECO PIX','LINK PIX','URL PIX')
     };
-    if(pos.cliente<0||pos.payload<0)throw new Error('Colunas de código do cliente ou PIX não encontradas: '+cab.join(', '));
+    if(pos.cliente<0)throw new Error('Coluna de código do cliente não encontrada: '+cab.join(', '));
+    // NFs são independentes da existência de PIX; a coluna B é a referência diária.
+    const novasNotas=new Map();
+    linhas.slice(1).forEach(cols=>{
+      const codigo=tgrCodigoPix(cols[pos.cliente]);
+      const nf=String(cols[1]??'').trim();
+      if(!codigo || !nf)return;
+      if(!novasNotas.has(codigo))novasNotas.set(codigo,[]);
+      if(!novasNotas.get(codigo).includes(nf))novasNotas.get(codigo).push(nf);
+    });
+    notasFiscaisTGR=novasNotas;
+    if(pos.payload<0){
+      console.warn('Coluna PIX ausente; as NFs continuam disponíveis.');
+      if(navigator.onLine&&texto)await salvarDadoLocal('pix_csv',texto).catch(console.warn);
+      return;
+    }
     const novo=new Map();
     linhas.slice(1).forEach(cols=>{
       const cliente=tgrCodigoPix(cols[pos.cliente]);
@@ -1692,6 +1712,8 @@ function renderMapa(placa){
 
     const popup='<div class="popup">'+
       '<b>Cliente:</b> '+esc(nomeFantasiaCliente(p.cliente))+'<br>'+
+      '<b>Razão social:</b> '+esc(nomeClienteCadastroTGR(p.cliente)||'Não informada')+'<br>'+
+      '<b>NF:</b> '+esc(nfClientePopupTGR(p.cliente))+'<br>'+
       '<b>Código do cliente:</b> '+esc(p.cliente)+'<br>'+
       '<b>Ordem de entrega:</b> '+esc(numeroParada(p,i))+'<br>'+
       '<b>Pedido:</b> '+esc(p.pedido)+'<br>'+
