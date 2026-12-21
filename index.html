@@ -2048,31 +2048,36 @@ async function tgrCMAbrir(p){
  cmEl('tgrConferenciaTela').classList.add('aberta');cmEl('cmCliente').textContent=nomeFantasiaCliente(p.cliente)+' • '+p.cliente+' • Pedido '+p.pedido;
  cmEl('cmStatus').textContent='Consultando produtos faturados...';cmEl('cmLista').innerHTML='';cmEl('cmOcorrencias').innerHTML='';
  try{
-  const [a,b]=await Promise.all([cmQuery('produtos_conferencia',cmParams(p)),cmQuery('ocorrencias_conferencia',cmParams(p))]);
+  const a=await cmQuery('produtos_conferencia',cmParams(p));
+  if(a.sucesso)cmDataFaturamento=a.dataFaturamento||'';
+  const b=await cmQuery('ocorrencias_conferencia',cmParams(p));
   if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');
   if(cmPedido!==p)return;
   cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
-  cmDataFaturamento='';
+  cmDataFaturamento=a.dataFaturamento||'';
   cmOcorrencias=Array.isArray(b.registros)?b.registros.filter(cmOcorrenciaValida):[];
   cmRender();
-  if(a.datasDisponiveis?.length>1&&!cmDataFaturamento){
-    cmEl('cmStatus').textContent='Há faturamentos diferentes para este pedido. Selecione a data correta:';
-    const sel=document.createElement('select');sel.innerHTML='<option value="">Escolha a data de faturamento</option>'+a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'">'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');
-    sel.onchange=async()=>{if(!sel.value)return;cmDataFaturamento=sel.value;await cmAtualizarConferencia();};
-    cmEl('cmLista').replaceChildren(sel);
+  if(a.datasDisponiveis?.length>1){
+    const sel=document.createElement('select');
+    sel.setAttribute('aria-label','Data de faturamento');
+    sel.innerHTML=a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'"'+(d===cmDataFaturamento?' selected':'')+'>'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');
+    sel.onchange=async()=>{cmDataFaturamento=sel.value;try{await cmAtualizarConferencia()}catch(e){cmEl('cmStatus').textContent='Erro: '+e.message}};
+    cmEl('cmLista').prepend(sel);
   }
  }catch(e){cmEl('cmStatus').textContent='Erro: '+e.message;}
 }
 function cmOcorrenciaValida(x){return x&&typeof x==='object'&&String(x.produto||'').trim()&&String(x.tipo||'').trim()&&Number.isFinite(Number(x.quantidade))&&Number(x.quantidade)>0;}
 async function cmAtualizarConferencia(){
- const [a,b]=await Promise.all([cmQuery('produtos_conferencia',cmParams(cmPedido)),cmQuery('ocorrencias_conferencia',cmParams(cmPedido))]);
+ const a=await cmQuery('produtos_conferencia',cmParams(cmPedido));
+ const b=await cmQuery('ocorrencias_conferencia',cmParams(cmPedido));
  if(!a.sucesso||!b.sucesso)throw Error(a.erro||b.erro||'Falha na consulta');
  cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
  cmOcorrencias=(Array.isArray(b.registros)?b.registros:[]).filter(cmOcorrenciaValida);
  cmRender();
+ if(a.datasDisponiveis?.length>1){const sel=document.createElement('select');sel.setAttribute('aria-label','Data de faturamento');sel.innerHTML=a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'"'+(d===cmDataFaturamento?' selected':'')+'>'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');sel.onchange=async()=>{cmDataFaturamento=sel.value;await cmAtualizarConferencia()};cmEl('cmLista').prepend(sel);}
 }
 function cmRender(){
- cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) faturado(s) para este cliente na data da rota.':'Nenhum produto faturado localizado para este cliente na data da rota selecionada. Confira a data do faturamento e a importação.';
+ cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) • faturamento de '+(cmDataFaturamento?cmDataFaturamento.split('-').reverse().join('/'):'data não informada'):'Nenhum faturamento deste cliente localizado nos 5 dias anteriores à rota. Confira a importação.';
  cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>'<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+' • '+cmEsc(x.unidade||'un.')+'</small></div><b>'+x.quantidade+'</b></div><button class="cmBtn" style="margin-top:7px" type="button" data-cm-prod="'+i+'">Informar reposição</button><div id="cmForm'+i+'"></div></div>').join('');
  cmEl('cmLista').querySelectorAll('[data-cm-prod]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmProd)));
  cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
