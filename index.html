@@ -175,6 +175,7 @@ select{width:100%;font-size:16px;padding:10px;border:1px solid #bbb;border-radiu
 .tgrModalCard button{width:100%;padding:12px;border:0;border-radius:8px;font-weight:bold;cursor:pointer;margin-top:9px;color:#fff;background:#148a2a}
 .tgrModalCard button.repasseAcao{background:#d59b00;color:#222}
 .tgrModalCard button.devolucaoAcao{background:#777}
+.tgrModalCard button.conferenciaMercadoriaAcao{background:#1565c0}
 .tgrModalCard button.cancelarAcao{background:#eee;color:#333}
 .tgrModalCard textarea{width:100%;box-sizing:border-box;min-height:100px;padding:10px;border:1px solid #aaa;border-radius:8px;font:14px Arial;resize:vertical}
 
@@ -394,6 +395,7 @@ if ('serviceWorker' in navigator) {
   <div id="tgrModalOpcoes">
    <button type="button" id="tgrRepasseBtn" class="repasseAcao">Repasse — Retornar ao cliente</button>
    <button type="button" id="tgrDevolucaoBtn" class="devolucaoAcao">Devolução</button>
+   <button type="button" id="tgrConferenciaMercadoriaBtn" class="conferenciaMercadoriaAcao">Conferencia de mercadoria</button>
    <button type="button" id="tgrPixAtendimentoBtn" class="tgrPixAtendimentoBtn">PIX para pagamento</button>
    <button type="button" id="tgrFinalizarBtn">Finalizar Atendimento</button>
   </div>
@@ -1365,6 +1367,8 @@ function tgrAbrirAtendimento(p){
  const modal=document.getElementById('tgrAtendimentoModal');
  document.getElementById('tgrModalTitulo').textContent='Pedido '+p.pedido;
  document.getElementById('tgrModalDescricao').textContent='Cliente: '+nomeFantasiaCliente(p.cliente)+' — escolha o resultado do atendimento.';
+ const btnConferencia=document.getElementById('tgrConferenciaMercadoriaBtn');
+ btnConferencia.onclick=()=>{ alert('Conferencia de mercadoria: funcionalidade a definir.'); };
  const btnPix=document.getElementById('tgrPixAtendimentoBtn');
  btnPix.disabled=!dadosPix.has(tgrCodigoPix(p.cliente));
  btnPix.title=btnPix.disabled?'PIX não disponível para este cliente':'Consultar PIX do cliente';
