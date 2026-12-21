@@ -2037,7 +2037,8 @@ document.addEventListener('DOMContentLoaded',function(){
 <script>
 
 // Conferência - dados sempre consultados no Sheets, nunca inferidos do planejamento.
-const CM_API=TGR_HISTORICO_URL;
+// Conferência e ocorrências usam a mesma implantação validada para atendimentos.
+const CM_API=TGR_ATEND_URL;
 let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="",cmDiagnostico=null;
 const cmEl=id=>document.getElementById(id);
 const cmEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
