@@ -312,7 +312,7 @@ select{width:100%;font-size:16px;padding:10px;border:1px solid #bbb;border-radiu
 
 /* Conferência de mercadorias GPS TGR */
 #tgrConferenciaTela{position:fixed;inset:0;z-index:25000;background:#f3f4f6;display:none;overflow-y:auto;padding:12px;box-sizing:border-box}
-#tgrConferenciaTela.aberta{display:block}.cmCard{max-width:520px;margin:auto;background:#fff;border-radius:13px;padding:16px;box-sizing:border-box;box-shadow:0 3px 15px #0002}.cmTopo{display:flex;justify-content:space-between;align-items:center;gap:10px}.cmTopo h2{margin:0;font-size:18px}.cmBtn{border:0;border-radius:8px;padding:10px 12px;background:#1565c0;color:#fff;font-weight:bold;cursor:pointer}.cmBtn:disabled{opacity:.5}.cmVoltar{background:#555}.cmItem{border:1px solid #ddd;border-radius:9px;padding:12px;margin-top:9px}.cmItem b{font-size:13px}.cmItem small{display:block;color:#666;margin:5px 0}.cmLinha{display:flex;justify-content:space-between;gap:10px;align-items:center}.cmForm{background:#f5f7fa;padding:11px;border-radius:9px;margin-top:9px}.cmForm label{display:block;font-size:12px;font-weight:bold;margin:9px 0 4px}.cmForm input,.cmForm select,.cmForm textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bbb;border-radius:7px;font-size:14px}.cmForm textarea{min-height:75px}.cmFoto{max-height:170px;max-width:100%;margin-top:7px;border-radius:7px}.cmOc{font-size:12px;background:#fff5dc;padding:9px;border-radius:7px;margin-top:8px;overflow-wrap:anywhere}.cmMensagem{font-size:12px;color:#555;line-height:1.4;margin:10px 0}
+#tgrConferenciaTela.aberta{display:block}.cmCard{max-width:520px;margin:auto;background:#fff;border-radius:13px;padding:16px;box-sizing:border-box;box-shadow:0 3px 15px #0002}.cmTopo{display:flex;justify-content:space-between;align-items:center;gap:10px}.cmTopo h2{margin:0;font-size:18px}.cmBtn{border:0;border-radius:8px;padding:10px 12px;background:#1565c0;color:#fff;font-weight:bold;cursor:pointer}.cmBtn:disabled{opacity:.5}.cmVoltar{background:#555}.cmItem{border:1px solid #ddd;border-radius:9px;padding:12px;margin-top:9px}.cmItem b{font-size:13px}.cmItem small{display:block;color:#666;margin:5px 0}.cmLinha{display:flex;justify-content:space-between;gap:10px;align-items:center}.cmForm{background:#f5f7fa;padding:11px;border-radius:9px;margin-top:9px}.cmForm label{display:block;font-size:12px;font-weight:bold;margin:9px 0 4px}.cmForm input,.cmForm select,.cmForm textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bbb;border-radius:7px;font-size:14px}.cmForm textarea{min-height:75px}.cmFoto{max-height:170px;max-width:100%;margin-top:7px;border-radius:7px}.cmOc{font-size:12px;background:#fff5dc;padding:9px;border-radius:7px;margin-top:8px;overflow-wrap:anywhere}.cmEscolha{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.cmOpcao{padding:9px 17px;border-radius:8px;border:1px solid #bbb;background:#f4f4f4;font-weight:bold;cursor:pointer}.cmSelecionadoOk{background:#d5f1df;border-color:#16843c;color:#11632b}.cmSelecionadoNok{background:#ffe1df;border-color:#ba2727;color:#9c1616}.cmSituacao{font-size:12px;color:#666}.cmMensagem{font-size:12px;color:#555;line-height:1.4;margin:10px 0}
 </style>
 <script>
 // TGR Offline V2 - registra o Service Worker assim que possível.
@@ -2039,24 +2039,26 @@ document.addEventListener('DOMContentLoaded',function(){
 // Conferência - dados sempre consultados no Sheets, nunca inferidos do planejamento.
 // Conferência e ocorrências usam a mesma implantação validada para atendimentos.
 const CM_API=TGR_ATEND_URL;
-let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="",cmDiagnostico=null;
+let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="",cmDiagnostico=null,cmStatusItens={};
 const cmEl=id=>document.getElementById(id);
 const cmEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function cmParams(p){return {data:tgrDataProgramacao(),pedido:String(p.pedido),cliente:String(p.cliente),...(cmDataFaturamento?{dataFaturamento:cmDataFaturamento}:{})};}
 function cmQuery(acao,params){return tgrConsultarJSONP(CM_API+'?'+new URLSearchParams({acao,...params}).toString());}
 async function tgrCMAbrir(p){
- cmPedido=p;cmProdutos=[];cmOcorrencias=[];cmDataFaturamento="";cmDiagnostico=null;
+ cmPedido=p;cmProdutos=[];cmOcorrencias=[];cmStatusItens={};cmDataFaturamento="";cmDiagnostico=null;
  cmEl('tgrConferenciaTela').classList.add('aberta');cmEl('cmCliente').textContent=nomeFantasiaCliente(p.cliente)+' • '+p.cliente+' • Pedido '+p.pedido;
  cmEl('cmStatus').textContent='Consultando produtos faturados...';cmEl('cmLista').innerHTML='';cmEl('cmOcorrencias').innerHTML='';
  try{
   const a=await cmQuery('produtos_conferencia',cmParams(p));
   if(a.sucesso){cmDataFaturamento=a.dataFaturamento||'';cmDiagnostico=a.diagnostico||null;}
   const b=await cmQuery('ocorrencias_conferencia',cmParams(p));
-  if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');
+  const s=await cmQuery('status_conferencia',cmParams(p));
+  if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');if(!s.sucesso)throw Error(s.erro||'Não foi possível consultar estados');
   if(cmPedido!==p)return;
   cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
   cmDataFaturamento=a.dataFaturamento||'';
   cmOcorrencias=Array.isArray(b.registros)?b.registros.filter(cmOcorrenciaValida):[];
+  cmStatusItens=Object.fromEntries((s.registros||[]).map(r=>[r.codigo+"|"+r.unidade,r.status]));
   cmRender();
   if(a.datasDisponiveis?.length>1){
     const sel=document.createElement('select');
@@ -2071,22 +2073,49 @@ function cmOcorrenciaValida(x){return x&&typeof x==='object'&&String(x.produto||
 async function cmAtualizarConferencia(){
  const a=await cmQuery('produtos_conferencia',cmParams(cmPedido));
  const b=await cmQuery('ocorrencias_conferencia',cmParams(cmPedido));
- if(!a.sucesso||!b.sucesso)throw Error(a.erro||b.erro||'Falha na consulta');
+ const s=await cmQuery('status_conferencia',cmParams(cmPedido));
+ if(!a.sucesso||!b.sucesso||!s.sucesso)throw Error(a.erro||b.erro||s.erro||'Falha na consulta');
  cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
  cmOcorrencias=(Array.isArray(b.registros)?b.registros:[]).filter(cmOcorrenciaValida);
+ cmStatusItens=Object.fromEntries((s.registros||[]).map(r=>[r.codigo+"|"+r.unidade,r.status]));
  cmRender();
  if(a.datasDisponiveis?.length>1){const sel=document.createElement('select');sel.setAttribute('aria-label','Data de faturamento');sel.innerHTML=a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'"'+(d===cmDataFaturamento?' selected':'')+'>'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');sel.onchange=async()=>{cmDataFaturamento=sel.value;await cmAtualizarConferencia()};cmEl('cmLista').prepend(sel);}
 }
 function cmRender(){
  cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) • faturamento de '+(cmDataFaturamento?cmDataFaturamento.split('-').reverse().join('/'):'data não informada'):'Nenhum produto vinculado à data da entrega selecionada. '+(cmDiagnostico?('Diagnóstico: rota '+cmDiagnostico.dataRota+'; cliente '+cmDiagnostico.cliente+'; registros na aba '+cmDiagnostico.linhasFaturadas+'; registros deste cliente '+cmDiagnostico.linhasCliente+'; datas de entrega cadastradas '+(cmDiagnostico.datasCliente||[]).join(', ')+'.'):'Confira a importação e a implantação do Apps Script.');
- cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>'<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+' • '+cmEsc(x.unidade||'un.')+'</small></div><b>'+x.quantidade+'</b></div><button class="cmBtn" style="margin-top:7px" type="button" data-cm-prod="'+i+'">Informar reposição</button><div id="cmForm'+i+'"></div></div>').join('');
- cmEl('cmLista').querySelectorAll('[data-cm-prod]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmProd)));
+ cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>{
+ const st=cmStatusItens[x.codigo+'|'+x.unidade]||'PENDENTE';
+ return '<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+'</small></div><b>'+x.quantidade+'</b></div><div class="cmEscolha"><button type="button" class="cmOpcao '+(st==='OK'?'cmSelecionadoOk':'')+'" data-cm-ok="'+i+'">✓ OK</button><button type="button" class="cmOpcao '+(st==='NOK'?'cmSelecionadoNok':'')+'" data-cm-nok="'+i+'">✕ NOK</button><span class="cmSituacao">'+(st==='PENDENTE'?'Pendente':st==='OK'?'Conferido OK':'NOK registrado')+'</span></div><div id="cmForm'+i+'"></div></div>';
+ }).join('');
+ cmEl('cmLista').querySelectorAll('[data-cm-ok]').forEach(b=>b.onclick=()=>cmMarcarOK(Number(b.dataset.cmOk)));
+ cmEl('cmLista').querySelectorAll('[data-cm-nok]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmNok)));
  cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
  cmEl('cmCompartilhar').disabled=!cmOcorrencias.length;
 }
+async function cmMarcarOK(i){
+ if(cmEnviando)return;
+ const x=cmProdutos[i];if(cmStatusItens[x.codigo+'|'+x.unidade]==='NOK'&&!confirm('Este produto tem registro NOK. Deseja alterar para OK?'))return;
+ cmEnviando=true;const botoes=cmEl('cmLista').querySelectorAll('button');botoes.forEach(b=>b.disabled=true);
+ try{
+  const req='cm_req_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+  const payload={acao:'marcar_conferencia_mercadoria',...cmParams(cmPedido),produto:x.codigo,unidade:x.unidade,status:'OK',motorista:tgrUsuario||'',requisicao:req};
+  await cmEnviarConfirmado(payload);
+  cmStatusItens[x.codigo+'|'+x.unidade]='OK';cmRender();
+ }catch(e){alert('Não foi possível salvar OK: '+e.message);botoes.forEach(b=>b.disabled=false);}finally{cmEnviando=false;}
+}
+async function cmEnviarConfirmado(payload){
+ try{return await cmEnviar(payload);}catch(e){
+  for(let n=0;n<4;n++){
+   await new Promise(r=>setTimeout(r,1500));
+   const v=await cmQuery('resultado_ocorrencia',{requisicao:payload.requisicao}).catch(()=>null);
+   if(v?.ok===true)return v;if(v?.ok===false)throw Error(v.erro||'Registro recusado');
+  }
+  throw Error('Confirmação pendente. Reabra a conferência para verificar antes de repetir.');
+ }
+}
 function cmFormulario(i){
  const x=cmProdutos[i];cmEl('cmLista').querySelectorAll('[id^="cmForm"]').forEach(el=>{if(el.id!=='cmForm'+i)el.innerHTML='';});
- cmEl('cmForm'+i).innerHTML='<form class="cmForm" id="cmFormAtivo"><label>Causa</label><select name="tipo" required><option value="">Selecione</option><option>Falta</option><option>Avaria</option></select><label>Quantidade afetada</label><input name="quantidade" type="number" min="1" max="'+x.quantidade+'" step="1" value="1" required><label>Motivo</label><textarea name="motivo" maxlength="1000" required placeholder="Descreva o que aconteceu"></textarea><label>Foto obrigatória</label><input name="foto" type="file" accept="image/*" capture="environment" required><button class="cmBtn" style="margin-top:10px;width:100%" type="submit">Registrar ocorrência</button><div class="cmMensagem" id="cmFormAviso"></div></form>';
+ cmEl('cmForm'+i).innerHTML='<form class="cmForm" id="cmFormAtivo"><div style="font-weight:bold;color:#b71c1c">Produto NOK — informe a ocorrência</div><label>Causa</label><select name="tipo" required><option value="">Selecione</option><option>Falta</option><option>Avaria</option></select><label>Quantidade afetada</label><input name="quantidade" type="number" min="1" max="'+x.quantidade+'" step="1" value="1" required><label>Motivo</label><textarea name="motivo" maxlength="1000" required placeholder="Descreva o que aconteceu"></textarea><label>Foto obrigatória</label><input name="foto" type="file" accept="image/*" capture="environment" required><button class="cmBtn" style="margin-top:10px;width:100%" type="submit">Registrar ocorrência</button><div class="cmMensagem" id="cmFormAviso"></div></form>';
  cmEl('cmFormAtivo').onsubmit=e=>{e.preventDefault();cmSalvar(i,e.currentTarget)};
 }
 async function cmFotoBase64(file){
@@ -2126,7 +2155,9 @@ async function cmSalvar(i,form){
    if(!enviado)throw Error('Não foi possível confirmar a gravação. Consulte a aba OCORRENCIAS MERCADORIAS antes de tentar novamente.');
   }
   const resposta=await cmQuery('ocorrencias_conferencia',cmParams(cmPedido));if(!resposta.sucesso)throw Error(resposta.erro||'Falha ao atualizar lista');
-  cmOcorrencias=(resposta.registros||[]).filter(cmOcorrenciaValida);cmRender();cmEl('cmStatus').textContent='Ocorrência registrada com sucesso.';
+  cmOcorrencias=(resposta.registros||[]).filter(cmOcorrenciaValida);
+  const statusPayload={acao:'marcar_conferencia_mercadoria',...cmParams(cmPedido),produto:x.codigo,unidade:x.unidade,status:'NOK',motorista:tgrUsuario||'',requisicao:'cm_req_'+Date.now()+'_'+Math.random().toString(36).slice(2)};
+  await cmEnviarConfirmado(statusPayload);cmStatusItens[x.codigo+'|'+x.unidade]='NOK';cmRender();cmEl('cmStatus').textContent='Ocorrência e status NOK registrados com sucesso.';
  }catch(e){cmEl('cmFormAviso').textContent=e.message;}finally{cmEnviando=false;btn.disabled=false;}
 }
 function cmTextoCompartilhar(){
