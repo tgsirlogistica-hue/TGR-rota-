@@ -1898,15 +1898,9 @@ document.addEventListener('DOMContentLoaded',function(){
       const dataOffline=document.getElementById('dataOperacaoTGR')?.value||tgrDataLocal();
       const planejamento=await tgrObterHistorico(dataOffline,{atualizar:true});
       if(planejamento.offline)throw Error('Não foi possível atualizar o planejamento online. Dados anteriores preservados.');
-      if(texto)texto.textContent='Baixando produtos dos clientes da rota...';
-      const resumoProdutos=await cmPrepararProdutosRotaOffline(dataOffline,planejamento.resposta.registros,(atual,total,cliente)=>{
-        if(texto)texto.textContent='Produtos para uso offline: '+atual+' de '+total+(cliente?' • cliente '+cliente:'');
-      });
-      if(resumoProdutos.falhas.length)throw Error('Produtos offline incompletos: '+resumoProdutos.prontos+'/'+resumoProdutos.total+' clientes preparados. Verifique a conexão e tente novamente. Exemplos: '+resumoProdutos.falhas.slice(0,3).join('; '));
-
       const agora=new Date().toISOString();localStorage.setItem(CHAVE,agora);
       if(ultima)ultima.textContent='Último download offline: '+fmtDataHora(agora);
-      if(texto){texto.classList.remove('erro');texto.classList.add('ok');texto.textContent='OFFLINE PRONTO ✓ PIX e clientes foram gravados; aplicativo e mapa foram salvos. Produtos dos clientes e planejamento da data selecionada também foram baixados e salvo.';}
+      if(texto){texto.classList.remove('erro');texto.classList.add('ok');texto.textContent='OFFLINE PRONTO ✓ PIX e clientes foram gravados; aplicativo e mapa foram salvos. Planejamento da data selecionada também foi baixado e salvo.';}
       b.classList.remove('baixando','falha');b.classList.add('pronto');b.textContent='DADOS OFFLINE PRONTOS ✓';b.disabled=false;
       // Recarrega dados diretamente da rede agora; offline o SW usará as cópias salvas.
       await Promise.all([carregarPix(),carregarBaseClientes(),carregarAtendimentos()]); await carregarRotas();
@@ -2042,38 +2036,6 @@ document.addEventListener('DOMContentLoaded',function(){
 </script>
 <script>
 
-// Conferência: cópia local por data de entrega e código do cliente.
-const CM_CACHE_PREFIX='tgr_cm_produtos_offline_v1_';
-function cmCacheKey(data,cliente){return CM_CACHE_PREFIX+data+'_'+String(cliente).trim();}
-async function cmSalvarProdutosOffline(data,cliente,res){
- if(!res||res.sucesso!==true||!Array.isArray(res.produtos))throw Error('Resposta de produtos inválida');
- await salvarDadoLocal(cmCacheKey(data,cliente),JSON.stringify({resposta:res,salvoEm:new Date().toISOString()}));
-}
-async function cmLerProdutosOffline(data,cliente){
- const raw=await lerDadoLocal(cmCacheKey(data,cliente)).catch(()=>null);
- if(!raw)return null;
- try{const obj=JSON.parse(raw);return obj.resposta?.sucesso===true&&Array.isArray(obj.resposta.produtos)?obj.resposta:null;}catch(_){return null;}
-}
-async function cmConsultarProdutosComCache(p){
- const params=cmParams(p),data=params.data,cliente=params.cliente;
- if(!navigator.onLine){const cached=await cmLerProdutosOffline(data,cliente);if(!cached)throw Error('Produtos deste cliente não foram preparados para uso offline.');return {...cached,_offline:true};}
- try{const res=await cmQuery('produtos_conferencia',params);if(res.sucesso)await cmSalvarProdutosOffline(data,cliente,res).catch(console.warn);return res;}
- catch(e){const cached=await cmLerProdutosOffline(data,cliente);if(cached)return {...cached,_offline:true};throw e;}
-}
-async function cmPrepararProdutosRotaOffline(data,registros,onProgress){
- const clientes=[...new Set(registros.filter(r=>String(r['STATUS DO PEDIDO']||'').toLowerCase()==='roteirizado').map(r=>String(r['CODIGO DO CLIENTE']||'').trim()).filter(Boolean))];
- if(!clientes.length)throw Error('Não há clientes roteirizados para baixar produtos.');
- let prontos=0,comProdutos=0,falhas=[];
- for(let i=0;i<clientes.length;i++){
-  const cliente=clientes[i];onProgress?.(i,clientes.length,cliente);
-  try{const res=await cmQuery('produtos_conferencia',{data,cliente});
-   if(!res.sucesso)throw Error(res.erro||'Consulta recusada');
-   await cmSalvarProdutosOffline(data,cliente,res);prontos++;if(res.produtos.length)comProdutos++;
-  }catch(e){falhas.push(cliente+': '+e.message);}
- }
- onProgress?.(clientes.length,clientes.length,'');
- return {total:clientes.length,prontos,comProdutos,falhas};
-}
 // Conferência - dados sempre consultados no Sheets, nunca inferidos do planejamento.
 // Conferência e ocorrências usam a mesma implantação validada para atendimentos.
 const CM_API=TGR_ATEND_URL;
@@ -2087,11 +2049,11 @@ async function tgrCMAbrir(p){
  cmEl('tgrConferenciaTela').classList.add('aberta');cmEl('cmCliente').textContent=nomeFantasiaCliente(p.cliente)+' • '+p.cliente+' • Pedido '+p.pedido;
  cmEl('cmStatus').textContent='Consultando produtos faturados...';cmEl('cmLista').innerHTML='';cmEl('cmOcorrencias').innerHTML='';
  try{
-  const a=await cmConsultarProdutosComCache(p);
+  const a=await cmQuery('produtos_conferencia',cmParams(p));
   if(a.sucesso){cmDataFaturamento=a.dataFaturamento||'';cmDiagnostico=a.diagnostico||null;}
-  const b=navigator.onLine?await cmQuery('ocorrencias_conferencia',cmParams(p)).catch(()=>({sucesso:false})):({sucesso:true,registros:[]});
-  const s=navigator.onLine?await cmQuery('status_conferencia',cmParams(p)).catch(()=>({sucesso:false})):({sucesso:true,registros:[]});
-  if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)console.warn('Ocorrências não atualizadas');if(!s.sucesso)console.warn('Estados não atualizados');
+  const b=await cmQuery('ocorrencias_conferencia',cmParams(p));
+  const s=await cmQuery('status_conferencia',cmParams(p));
+  if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');if(!s.sucesso)throw Error(s.erro||'Não foi possível consultar estados');
   if(cmPedido!==p)return;
   cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
   cmDataFaturamento=a.dataFaturamento||'';
@@ -2109,10 +2071,10 @@ async function tgrCMAbrir(p){
 }
 function cmOcorrenciaValida(x){return x&&typeof x==='object'&&String(x.produto||'').trim()&&String(x.tipo||'').trim()&&Number.isFinite(Number(x.quantidade))&&Number(x.quantidade)>0;}
 async function cmAtualizarConferencia(){
- const a=await cmConsultarProdutosComCache(cmPedido);
- const b=navigator.onLine?await cmQuery('ocorrencias_conferencia',cmParams(cmPedido)).catch(()=>({sucesso:false})):({sucesso:true,registros:[]});
- const s=navigator.onLine?await cmQuery('status_conferencia',cmParams(cmPedido)).catch(()=>({sucesso:false})):({sucesso:true,registros:[]});
- if(!a.sucesso)throw Error(a.erro||'Falha na consulta');
+ const a=await cmQuery('produtos_conferencia',cmParams(cmPedido));
+ const b=await cmQuery('ocorrencias_conferencia',cmParams(cmPedido));
+ const s=await cmQuery('status_conferencia',cmParams(cmPedido));
+ if(!a.sucesso||!b.sucesso||!s.sucesso)throw Error(a.erro||b.erro||s.erro||'Falha na consulta');
  cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
  cmOcorrencias=(Array.isArray(b.registros)?b.registros:[]).filter(cmOcorrenciaValida);
  cmStatusItens=Object.fromEntries((s.registros||[]).map(r=>[r.codigo+"|"+r.unidade,r.status]));
@@ -2189,7 +2151,6 @@ async function cmEnviarConfirmado(payload){
  }
 }
 function cmFormulario(i){
- if(!navigator.onLine){alert('O registro de falta/avaria com foto ainda exige internet. Os produtos e as marcações OK ficam disponíveis offline.');return;}
  const x=cmProdutos[i];cmEl('cmLista').querySelectorAll('[id^="cmForm"]').forEach(el=>{if(el.id!=='cmForm'+i)el.innerHTML='';});
  cmEl('cmForm'+i).innerHTML='<form class="cmForm" id="cmFormAtivo"><div style="font-weight:bold;color:#b71c1c">Produto NOK — informe a ocorrência</div><label>Causa</label><select name="tipo" required><option value="">Selecione</option><option>Falta</option><option>Avaria</option></select><label>Quantidade afetada</label><input name="quantidade" type="number" min="1" max="'+x.quantidade+'" step="1" value="1" required><label>Motivo</label><textarea name="motivo" maxlength="1000" required placeholder="Descreva o que aconteceu"></textarea><label>Foto obrigatória</label><input name="foto" type="file" accept="image/*" capture="environment" required><button class="cmBtn" style="margin-top:10px;width:100%" type="submit">Registrar ocorrência</button><div class="cmMensagem" id="cmFormAviso"></div></form>';
  cmEl('cmFormAtivo').onsubmit=e=>{e.preventDefault();cmSalvar(i,e.currentTarget)};
