@@ -2038,18 +2038,18 @@ document.addEventListener('DOMContentLoaded',function(){
 
 // Conferência - dados sempre consultados no Sheets, nunca inferidos do planejamento.
 const CM_API=TGR_HISTORICO_URL;
-let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="";
+let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="",cmDiagnostico=null;
 const cmEl=id=>document.getElementById(id);
 const cmEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function cmParams(p){return {data:tgrDataProgramacao(),pedido:String(p.pedido),cliente:String(p.cliente),...(cmDataFaturamento?{dataFaturamento:cmDataFaturamento}:{})};}
 function cmQuery(acao,params){return tgrConsultarJSONP(CM_API+'?'+new URLSearchParams({acao,...params}).toString());}
 async function tgrCMAbrir(p){
- cmPedido=p;cmProdutos=[];cmOcorrencias=[];cmDataFaturamento="";
+ cmPedido=p;cmProdutos=[];cmOcorrencias=[];cmDataFaturamento="";cmDiagnostico=null;
  cmEl('tgrConferenciaTela').classList.add('aberta');cmEl('cmCliente').textContent=nomeFantasiaCliente(p.cliente)+' • '+p.cliente+' • Pedido '+p.pedido;
  cmEl('cmStatus').textContent='Consultando produtos faturados...';cmEl('cmLista').innerHTML='';cmEl('cmOcorrencias').innerHTML='';
  try{
   const a=await cmQuery('produtos_conferencia',cmParams(p));
-  if(a.sucesso)cmDataFaturamento=a.dataFaturamento||'';
+  if(a.sucesso){cmDataFaturamento=a.dataFaturamento||'';cmDiagnostico=a.diagnostico||null;}
   const b=await cmQuery('ocorrencias_conferencia',cmParams(p));
   if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');
   if(cmPedido!==p)return;
@@ -2077,7 +2077,7 @@ async function cmAtualizarConferencia(){
  if(a.datasDisponiveis?.length>1){const sel=document.createElement('select');sel.setAttribute('aria-label','Data de faturamento');sel.innerHTML=a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'"'+(d===cmDataFaturamento?' selected':'')+'>'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');sel.onchange=async()=>{cmDataFaturamento=sel.value;await cmAtualizarConferencia()};cmEl('cmLista').prepend(sel);}
 }
 function cmRender(){
- cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) • faturamento de '+(cmDataFaturamento?cmDataFaturamento.split('-').reverse().join('/'):'data não informada'):'Nenhum faturamento deste cliente localizado nos 5 dias anteriores à rota. Confira a importação.';
+ cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) • faturamento de '+(cmDataFaturamento?cmDataFaturamento.split('-').reverse().join('/'):'data não informada'):'Nenhum faturamento localizado. '+(cmDiagnostico?('Diagnóstico: rota '+cmDiagnostico.dataRota+'; cliente '+cmDiagnostico.cliente+'; registros na aba '+cmDiagnostico.linhasFaturadas+'; registros deste cliente '+cmDiagnostico.linhasCliente+'; datas disponíveis '+(cmDiagnostico.datasCliente||[]).join(', ')+'.'):'Confira a importação e a implantação do Apps Script.');
  cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>'<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+' • '+cmEsc(x.unidade||'un.')+'</small></div><b>'+x.quantidade+'</b></div><button class="cmBtn" style="margin-top:7px" type="button" data-cm-prod="'+i+'">Informar reposição</button><div id="cmForm'+i+'"></div></div>').join('');
  cmEl('cmLista').querySelectorAll('[data-cm-prod]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmProd)));
  cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
