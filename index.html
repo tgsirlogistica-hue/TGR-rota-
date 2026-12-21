@@ -2052,7 +2052,7 @@ async function tgrCMAbrir(p){
   if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');
   if(cmPedido!==p)return;
   cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
-  cmDataFaturamento=a.dataFaturamento||'';
+  cmDataFaturamento='';
   cmOcorrencias=Array.isArray(b.registros)?b.registros.filter(cmOcorrenciaValida):[];
   cmRender();
   if(a.datasDisponiveis?.length>1&&!cmDataFaturamento){
@@ -2072,7 +2072,7 @@ async function cmAtualizarConferencia(){
  cmRender();
 }
 function cmRender(){
- cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) faturado(s) neste pedido.':'Nenhum produto faturado localizado para este pedido e cliente. Confira se o pedido já foi importado.';
+ cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) faturado(s) para este cliente na data da rota.':'Nenhum produto faturado localizado para este cliente na data da rota selecionada. Confira a data do faturamento e a importação.';
  cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>'<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+' • '+cmEsc(x.unidade||'un.')+'</small></div><b>'+x.quantidade+'</b></div><button class="cmBtn" style="margin-top:7px" type="button" data-cm-prod="'+i+'">Informar reposição</button><div id="cmForm'+i+'"></div></div>').join('');
  cmEl('cmLista').querySelectorAll('[data-cm-prod]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmProd)));
  cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
