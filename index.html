@@ -1790,7 +1790,7 @@ botao.addEventListener('click',async function(){
       voltar.addEventListener('click',function(){
         selectInicial.value='';
         botao.disabled=true;
-        tgrToken=null;tgrUsuario=null;sessionStorage.removeItem('tgr_sessao_v1');
+        tgrToken=null;tgrUsuario=null;sessionStorage.removeItem('tgr_sessao_v1');sessionStorage.removeItem('tgr_cm_camera_v2');
         tgrAviso('');
         tela.style.display='flex';
       });
@@ -2059,7 +2059,7 @@ async function tgrCMAbrir(p){
   cmDataFaturamento=a.dataFaturamento||'';
   cmOcorrencias=Array.isArray(b.registros)?b.registros.filter(cmOcorrenciaValida):[];
   cmStatusItens=Object.fromEntries((s.registros||[]).map(r=>[r.codigo+"|"+r.unidade,r.status]));
-  cmRender();
+  cmAplicarPendentes();cmRender();cmSincronizarOK();
   if(a.datasDisponiveis?.length>1){
     const sel=document.createElement('select');
     sel.setAttribute('aria-label','Data de faturamento');
@@ -2078,31 +2078,68 @@ async function cmAtualizarConferencia(){
  cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
  cmOcorrencias=(Array.isArray(b.registros)?b.registros:[]).filter(cmOcorrenciaValida);
  cmStatusItens=Object.fromEntries((s.registros||[]).map(r=>[r.codigo+"|"+r.unidade,r.status]));
- cmRender();
+ cmAplicarPendentes();cmRender();cmSincronizarOK();
  if(a.datasDisponiveis?.length>1){const sel=document.createElement('select');sel.setAttribute('aria-label','Data de faturamento');sel.innerHTML=a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'"'+(d===cmDataFaturamento?' selected':'')+'>'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');sel.onchange=async()=>{cmDataFaturamento=sel.value;await cmAtualizarConferencia()};cmEl('cmLista').prepend(sel);}
 }
 function cmRender(){
  cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) • faturamento de '+(cmDataFaturamento?cmDataFaturamento.split('-').reverse().join('/'):'data não informada'):'Nenhum produto vinculado à data da entrega selecionada. '+(cmDiagnostico?('Diagnóstico: rota '+cmDiagnostico.dataRota+'; cliente '+cmDiagnostico.cliente+'; registros na aba '+cmDiagnostico.linhasFaturadas+'; registros deste cliente '+cmDiagnostico.linhasCliente+'; datas de entrega cadastradas '+(cmDiagnostico.datasCliente||[]).join(', ')+'.'):'Confira a importação e a implantação do Apps Script.');
  cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>{
  const st=cmStatusItens[x.codigo+'|'+x.unidade]||'PENDENTE';
- return '<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+'</small></div><b>'+x.quantidade+'</b></div><div class="cmEscolha"><button type="button" class="cmOpcao '+(st==='OK'?'cmSelecionadoOk':'')+'" data-cm-ok="'+i+'">✓ OK</button><button type="button" class="cmOpcao '+(st==='NOK'?'cmSelecionadoNok':'')+'" data-cm-nok="'+i+'">✕ NOK</button><span class="cmSituacao">'+(st==='PENDENTE'?'Pendente':st==='OK'?'Conferido OK':'NOK registrado')+'</span></div><div id="cmForm'+i+'"></div></div>';
+ return '<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+'</small></div><b>'+x.quantidade+'</b></div><div class="cmEscolha"><button type="button" class="cmOpcao '+(st==='OK'||st==='OK_PENDENTE'?'cmSelecionadoOk':'')+'" data-cm-ok="'+i+'">✓ OK</button><button type="button" class="cmOpcao '+(st==='NOK'?'cmSelecionadoNok':'')+'" data-cm-nok="'+i+'">✕ NOK</button><span class="cmSituacao">'+(st==='PENDENTE'?'Pendente':st==='OK'?'Conferido OK':st==='OK_PENDENTE'?'OK • sincronizando':'NOK registrado')+'</span></div><div id="cmForm'+i+'"></div></div>';
  }).join('');
  cmEl('cmLista').querySelectorAll('[data-cm-ok]').forEach(b=>b.onclick=()=>cmMarcarOK(Number(b.dataset.cmOk)));
  cmEl('cmLista').querySelectorAll('[data-cm-nok]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmNok)));
  cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
  cmEl('cmCompartilhar').disabled=!cmOcorrencias.length;
+ cmAtualizarAvisoPendentes();
 }
-async function cmMarcarOK(i){
- if(cmEnviando)return;
- const x=cmProdutos[i];if(cmStatusItens[x.codigo+'|'+x.unidade]==='NOK'&&!confirm('Este produto tem registro NOK. Deseja alterar para OK?'))return;
- cmEnviando=true;const botoes=cmEl('cmLista').querySelectorAll('button');botoes.forEach(b=>b.disabled=true);
+// Marcação otimista: a interface nunca espera a rede. Pendências ficam no aparelho.
+const CM_PEND_KEY='tgr_cm_ok_pend_v2';
+let cmFilaAtiva=false;
+function cmPendentes(){try{return JSON.parse(localStorage.getItem(CM_PEND_KEY)||'[]')}catch(_){return []}}
+function cmGuardarPendentes(a){localStorage.setItem(CM_PEND_KEY,JSON.stringify(a));}
+function cmChaveProduto(x){return x.codigo+'|'+x.unidade;}
+function cmAplicarPendentes(){
+ if(!cmPedido)return;
+ const p=cmParams(cmPedido);
+ cmPendentes().filter(v=>v.cliente===p.cliente&&v.data===p.data&&v.dataFaturamento===(p.dataFaturamento||'')).forEach(v=>{cmStatusItens[v.produto+'|'+v.unidade]='OK_PENDENTE';});
+}
+function cmAtualizarAvisoPendentes(){
+ const n=cmPendentes().length;
+ let aviso=cmEl('cmPendAviso');
+ if(!aviso){aviso=document.createElement('div');aviso.id='cmPendAviso';aviso.className='cmMensagem';cmEl('cmLista').before(aviso);}
+ aviso.textContent=n? n+' confirmação(ões) OK aguardando sincronização. Não limpe os dados do navegador.':'';
+ aviso.style.color=n?'#9b5c00':'#555';
+}
+async function cmSincronizarOK(){
+ if(cmFilaAtiva||!navigator.onLine)return;
+ cmFilaAtiva=true;
  try{
-  const req='cm_req_'+Date.now()+'_'+Math.random().toString(36).slice(2);
-  const payload={acao:'marcar_conferencia_mercadoria',...cmParams(cmPedido),produto:x.codigo,unidade:x.unidade,status:'OK',motorista:tgrUsuario||'',requisicao:req};
-  await cmEnviarConfirmado(payload);
-  cmStatusItens[x.codigo+'|'+x.unidade]='OK';cmRender();
- }catch(e){alert('Não foi possível salvar OK: '+e.message);botoes.forEach(b=>b.disabled=false);}finally{cmEnviando=false;}
+  while(navigator.onLine){
+   const fila=cmPendentes();if(!fila.length)break;
+   const item=fila[0];
+   try{await cmEnviarConfirmado(item);}catch(e){console.warn('Conferência OK pendente:',e);break;}
+   cmGuardarPendentes(cmPendentes().filter(v=>v.requisicao!==item.requisicao));
+   if(cmPedido){const p=cmParams(cmPedido);if(item.cliente===p.cliente&&item.data===p.data&&item.dataFaturamento===(p.dataFaturamento||'')){
+     const chave=item.produto+'|'+item.unidade;
+     if(cmStatusItens[chave]==='OK_PENDENTE')cmStatusItens[chave]='OK';
+     cmRender();
+   }}
+  }
+ }finally{cmFilaAtiva=false;cmAtualizarAvisoPendentes();}
 }
+function cmMarcarOK(i){
+ const x=cmProdutos[i],chave=cmChaveProduto(x);
+ if(cmStatusItens[chave]==='NOK'&&!confirm('Este produto tem registro NOK. Deseja alterar para OK?'))return;
+ const payload={acao:'marcar_conferencia_mercadoria',...cmParams(cmPedido),produto:x.codigo,unidade:x.unidade,status:'OK',motorista:tgrUsuario||'',requisicao:'cm_req_'+Date.now()+'_'+Math.random().toString(36).slice(2)};
+ // Primeiro persiste localmente; depois altera a interface, sem spinner nem bloqueio.
+ const fila=cmPendentes().filter(v=>!(v.cliente===payload.cliente&&v.data===payload.data&&v.produto===payload.produto&&v.unidade===payload.unidade));
+ fila.push(payload);
+ try{cmGuardarPendentes(fila);}catch(e){alert('Não foi possível guardar a marcação neste aparelho: '+e.message);return;}
+ cmStatusItens[chave]='OK_PENDENTE';cmRender();cmSincronizarOK();
+}
+window.addEventListener('online',cmSincronizarOK);
+setInterval(cmSincronizarOK,12000);
 async function cmEnviarConfirmado(payload){
  try{return await cmEnviar(payload);}catch(e){
   for(let n=0;n<4;n++){
@@ -2117,6 +2154,9 @@ function cmFormulario(i){
  const x=cmProdutos[i];cmEl('cmLista').querySelectorAll('[id^="cmForm"]').forEach(el=>{if(el.id!=='cmForm'+i)el.innerHTML='';});
  cmEl('cmForm'+i).innerHTML='<form class="cmForm" id="cmFormAtivo"><div style="font-weight:bold;color:#b71c1c">Produto NOK — informe a ocorrência</div><label>Causa</label><select name="tipo" required><option value="">Selecione</option><option>Falta</option><option>Avaria</option></select><label>Quantidade afetada</label><input name="quantidade" type="number" min="1" max="'+x.quantidade+'" step="1" value="1" required><label>Motivo</label><textarea name="motivo" maxlength="1000" required placeholder="Descreva o que aconteceu"></textarea><label>Foto obrigatória</label><input name="foto" type="file" accept="image/*" capture="environment" required><button class="cmBtn" style="margin-top:10px;width:100%" type="submit">Registrar ocorrência</button><div class="cmMensagem" id="cmFormAviso"></div></form>';
  cmEl('cmFormAtivo').onsubmit=e=>{e.preventDefault();cmSalvar(i,e.currentTarget)};
+ const foto=cmEl('cmFormAtivo').elements.foto;
+ foto.addEventListener('click',()=>cmGuardarRetornoCamera(i));
+ foto.addEventListener('change',()=>{cmGuardarRetornoCamera(i);const aviso=cmEl('cmFormAviso');if(aviso)aviso.textContent=foto.files?.length?'Foto selecionada. Confira e registre a ocorrência.':'';});
 }
 async function cmFotoBase64(file){
  if(!file||!file.type.startsWith('image/'))throw Error('Selecione uma foto válida');
@@ -2163,7 +2203,44 @@ async function cmSalvar(i,form){
 function cmTextoCompartilhar(){
  const p=cmPedido;return '*CONFERÊNCIA DE MERCADORIA - GPS TGR*\nCliente: '+nomeFantasiaCliente(p.cliente)+'\nCódigo: '+p.cliente+'\nPedido: '+p.pedido+'\nRota: '+p.rota+'\nData: '+tgrDataProgramacao()+'\n\n'+cmOcorrencias.filter(cmOcorrenciaValida).map((o,i)=>(i+1)+'. '+o.descricao+'\nCódigo: '+o.produto+'\nCausa: '+o.tipo+'\nQuantidade: '+o.quantidade+'\nMotivo: '+o.motivo+'\nFoto: '+(o.fotoUrl||'Foto no Drive: acesso autorizado necessário')).join('\n\n');
 }
-cmEl('cmVoltar').onclick=()=>{if(cmEnviando)return;cmEl('tgrConferenciaTela').classList.remove('aberta');cmPedido=null;};
+// Alguns navegadores Android recriam a página após sair da câmera.
+// Salva somente contexto e campos textuais; o arquivo de foto NÃO pode ser restaurado automaticamente.
+const CM_CAMERA_KEY='tgr_cm_camera_v2';
+function cmGuardarRetornoCamera(i){
+ if(!cmPedido)return;
+ const f=cmEl('cmFormAtivo');
+ const r={quando:Date.now(),pedido:cmPedido,placa:document.getElementById('placa')?.value||'',data:tgrDataProgramacao(),indice:i,
+   tipo:f?.elements.tipo?.value||'',quantidade:f?.elements.quantidade?.value||'1',motivo:f?.elements.motivo?.value||''};
+ try{sessionStorage.setItem(CM_CAMERA_KEY,JSON.stringify(r));}catch(_){}
+}
+async function cmRestaurarRetornoCamera(){
+ let r;try{r=JSON.parse(sessionStorage.getItem(CM_CAMERA_KEY)||'null')}catch(_){return}
+ if(!r||Date.now()-r.quando>15*60*1000||!tgrUsuario)return;
+ if(tgrDataProgramacao()!==r.data||!dados.some(x=>x.rota===r.placa))return;
+ const sel=document.getElementById('placa');sel.value=r.placa;sel.dispatchEvent(new Event('change',{bubbles:true}));
+ document.getElementById('telaInicial').style.display='none';
+ await tgrCMAbrir(r.pedido);
+ if(cmProdutos[r.indice]){
+  cmFormulario(r.indice);
+  const f=cmEl('cmFormAtivo');
+  f.elements.tipo.value=r.tipo;f.elements.quantidade.value=r.quantidade;f.elements.motivo.value=r.motivo;
+  cmEl('cmFormAviso').textContent='Conferência restaurada. Se a câmera reiniciou a página, selecione a foto novamente.';
+ }
+ sessionStorage.removeItem(CM_CAMERA_KEY);
+}
+// Restauração limitada à sessão ativa e à rota previamente selecionada.
+(function(){
+ let s;try{s=JSON.parse(sessionStorage.getItem('tgr_sessao_v1')||'null')}catch(_){return}
+ let r;try{r=JSON.parse(sessionStorage.getItem(CM_CAMERA_KEY)||'null')}catch(_){return}
+ if(!s?.usuario||!s?.token||!r||Date.now()-r.quando>15*60*1000)return;
+ tgrUsuario=s.usuario;tgrToken=s.token;
+ let tentativas=0;
+ const espera=setInterval(()=>{
+  if(++tentativas>60){clearInterval(espera);return;}
+  if(typeof dados!=='undefined'&&dados.some(x=>x.rota===r.placa)&&tgrDataProgramacao()===r.data){clearInterval(espera);cmRestaurarRetornoCamera();}
+ },500);
+})();
+cmEl('cmVoltar').onclick=()=>{if(cmEnviando)return;cmEl('tgrConferenciaTela').classList.remove('aberta');cmPedido=null;sessionStorage.removeItem(CM_CAMERA_KEY);};
 cmEl('cmCompartilhar').onclick=async()=>{
  if(!cmOcorrencias.length)return;const texto=cmTextoCompartilhar();
  if(navigator.share){try{await navigator.share({text:texto,title:'Conferência de mercadoria'});return;}catch(e){if(e.name==='AbortError')return;}}
