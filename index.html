@@ -2038,26 +2038,44 @@ document.addEventListener('DOMContentLoaded',function(){
 
 // Conferência - dados sempre consultados no Sheets, nunca inferidos do planejamento.
 const CM_API=TGR_HISTORICO_URL;
-let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false;
+let cmPedido=null,cmProdutos=[],cmOcorrencias=[],cmEnviando=false,cmDataFaturamento="";
 const cmEl=id=>document.getElementById(id);
 const cmEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function cmParams(p){return {data:tgrDataProgramacao(),pedido:String(p.pedido),cliente:String(p.cliente)};}
+function cmParams(p){return {data:tgrDataProgramacao(),pedido:String(p.pedido),cliente:String(p.cliente),...(cmDataFaturamento?{dataFaturamento:cmDataFaturamento}:{})};}
 function cmQuery(acao,params){return tgrConsultarJSONP(CM_API+'?'+new URLSearchParams({acao,...params}).toString());}
 async function tgrCMAbrir(p){
- cmPedido=p;cmProdutos=[];cmOcorrencias=[];
+ cmPedido=p;cmProdutos=[];cmOcorrencias=[];cmDataFaturamento="";
  cmEl('tgrConferenciaTela').classList.add('aberta');cmEl('cmCliente').textContent=nomeFantasiaCliente(p.cliente)+' • '+p.cliente+' • Pedido '+p.pedido;
  cmEl('cmStatus').textContent='Consultando produtos faturados...';cmEl('cmLista').innerHTML='';cmEl('cmOcorrencias').innerHTML='';
  try{
   const [a,b]=await Promise.all([cmQuery('produtos_conferencia',cmParams(p)),cmQuery('ocorrencias_conferencia',cmParams(p))]);
   if(!a.sucesso)throw Error(a.erro||'Não foi possível consultar os produtos');if(!b.sucesso)throw Error(b.erro||'Não foi possível consultar ocorrências');
-  if(cmPedido!==p)return;cmProdutos=a.produtos||[];cmOcorrencias=b.registros||[];cmRender();
+  if(cmPedido!==p)return;
+  cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
+  cmDataFaturamento=a.dataFaturamento||'';
+  cmOcorrencias=Array.isArray(b.registros)?b.registros.filter(cmOcorrenciaValida):[];
+  cmRender();
+  if(a.datasDisponiveis?.length>1&&!cmDataFaturamento){
+    cmEl('cmStatus').textContent='Há faturamentos diferentes para este pedido. Selecione a data correta:';
+    const sel=document.createElement('select');sel.innerHTML='<option value="">Escolha a data de faturamento</option>'+a.datasDisponiveis.map(d=>'<option value="'+cmEsc(d)+'">'+cmEsc(d.split('-').reverse().join('/'))+'</option>').join('');
+    sel.onchange=async()=>{if(!sel.value)return;cmDataFaturamento=sel.value;await cmAtualizarConferencia();};
+    cmEl('cmLista').replaceChildren(sel);
+  }
  }catch(e){cmEl('cmStatus').textContent='Erro: '+e.message;}
 }
+function cmOcorrenciaValida(x){return x&&typeof x==='object'&&String(x.produto||'').trim()&&String(x.tipo||'').trim()&&Number.isFinite(Number(x.quantidade))&&Number(x.quantidade)>0;}
+async function cmAtualizarConferencia(){
+ const [a,b]=await Promise.all([cmQuery('produtos_conferencia',cmParams(cmPedido)),cmQuery('ocorrencias_conferencia',cmParams(cmPedido))]);
+ if(!a.sucesso||!b.sucesso)throw Error(a.erro||b.erro||'Falha na consulta');
+ cmProdutos=Array.isArray(a.produtos)?a.produtos:[];
+ cmOcorrencias=(Array.isArray(b.registros)?b.registros:[]).filter(cmOcorrenciaValida);
+ cmRender();
+}
 function cmRender(){
- cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) faturado(s) neste pedido.':'Nenhum produto faturado encontrado para a data, pedido e cliente. Verifique a data de faturamento.';
+ cmEl('cmStatus').textContent=cmProdutos.length?cmProdutos.length+' produto(s) faturado(s) neste pedido.':'Nenhum produto faturado localizado para este pedido e cliente. Confira se o pedido já foi importado.';
  cmEl('cmLista').innerHTML=cmProdutos.map((x,i)=>'<div class="cmItem"><div class="cmLinha"><div><b>'+cmEsc(x.descricao)+'</b><small>Cód. '+cmEsc(x.codigo)+' • '+cmEsc(x.unidade||'un.')+'</small></div><b>'+x.quantidade+'</b></div><button class="cmBtn" style="margin-top:7px" type="button" data-cm-prod="'+i+'">Informar reposição</button><div id="cmForm'+i+'"></div></div>').join('');
  cmEl('cmLista').querySelectorAll('[data-cm-prod]').forEach(b=>b.onclick=()=>cmFormulario(Number(b.dataset.cmProd)));
- cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
+ cmEl('cmOcorrencias').innerHTML=cmOcorrencias.length?cmOcorrencias.filter(cmOcorrenciaValida).map(x=>'<div class="cmOc"><b>'+cmEsc(x.tipo)+'</b> • '+cmEsc(x.descricao)+' • Qtd. '+x.quantidade+'<div>'+cmEsc(x.motivo)+'</div>'+(x.fotoUrl?'<a href="'+cmEsc(x.fotoUrl)+'" target="_blank" rel="noopener">Ver foto</a>':'<small>Foto salva no Drive (acesso restrito)</small>')+'</div>').join(''):'<p class="cmMensagem">Nenhuma ocorrência registrada.</p>';
  cmEl('cmCompartilhar').disabled=!cmOcorrencias.length;
 }
 function cmFormulario(i){
@@ -2102,11 +2120,11 @@ async function cmSalvar(i,form){
    if(!enviado)throw Error('Não foi possível confirmar a gravação. Consulte a aba OCORRENCIAS MERCADORIAS antes de tentar novamente.');
   }
   const resposta=await cmQuery('ocorrencias_conferencia',cmParams(cmPedido));if(!resposta.sucesso)throw Error(resposta.erro||'Falha ao atualizar lista');
-  cmOcorrencias=resposta.registros||[];cmRender();cmEl('cmStatus').textContent='Ocorrência registrada com sucesso.';
+  cmOcorrencias=(resposta.registros||[]).filter(cmOcorrenciaValida);cmRender();cmEl('cmStatus').textContent='Ocorrência registrada com sucesso.';
  }catch(e){cmEl('cmFormAviso').textContent=e.message;}finally{cmEnviando=false;btn.disabled=false;}
 }
 function cmTextoCompartilhar(){
- const p=cmPedido;return '*CONFERÊNCIA DE MERCADORIA - GPS TGR*\nCliente: '+nomeFantasiaCliente(p.cliente)+'\nCódigo: '+p.cliente+'\nPedido: '+p.pedido+'\nRota: '+p.rota+'\nData: '+tgrDataProgramacao()+'\n\n'+cmOcorrencias.map((o,i)=>(i+1)+'. '+o.descricao+'\nCódigo: '+o.produto+'\nCausa: '+o.tipo+'\nQuantidade: '+o.quantidade+'\nMotivo: '+o.motivo+'\nFoto: '+(o.fotoUrl||'Foto no Drive: acesso autorizado necessário')).join('\n\n');
+ const p=cmPedido;return '*CONFERÊNCIA DE MERCADORIA - GPS TGR*\nCliente: '+nomeFantasiaCliente(p.cliente)+'\nCódigo: '+p.cliente+'\nPedido: '+p.pedido+'\nRota: '+p.rota+'\nData: '+tgrDataProgramacao()+'\n\n'+cmOcorrencias.filter(cmOcorrenciaValida).map((o,i)=>(i+1)+'. '+o.descricao+'\nCódigo: '+o.produto+'\nCausa: '+o.tipo+'\nQuantidade: '+o.quantidade+'\nMotivo: '+o.motivo+'\nFoto: '+(o.fotoUrl||'Foto no Drive: acesso autorizado necessário')).join('\n\n');
 }
 cmEl('cmVoltar').onclick=()=>{if(cmEnviando)return;cmEl('tgrConferenciaTela').classList.remove('aberta');cmPedido=null;};
 cmEl('cmCompartilhar').onclick=async()=>{
